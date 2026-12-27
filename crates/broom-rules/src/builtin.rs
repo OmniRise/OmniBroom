@@ -7,7 +7,6 @@ use crate::schema::PackSource;
 /// Ids of the packs compiled into the binary in load order
 pub const BUILTIN_PACK_IDS: [&str; 4] = ["docker", "node", "git", "system"];
 
-
 pub fn builtin_pack_sources() -> Vec<PackSource> {
     let docker = PackSource::builtin("docker", include_str!("../packs/docker.toml"));
     let node = PackSource::builtin("node", include_str!("../packs/node.toml"));

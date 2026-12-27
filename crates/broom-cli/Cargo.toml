@@ -25,6 +25,7 @@ serde.workspace = true
 anyhow.workspace = true
 dirs.workspace = true
 globset.workspace = true
+crossterm.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

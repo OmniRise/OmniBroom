@@ -298,29 +298,13 @@ pub fn render_summary(report: &ScanReport) -> String {
     )
 }
 
-/// One bar per verdict, sized by byte share (largest-remainder rounding, so
-/// the blocks always add up to the full width). A bucket with measured bytes
-/// always shows at least one block; buckets without any show none.
-fn render_verdict_bar(report: &ScanReport, color: bool) -> String {
+/// One bar per verdict row, sized by byte share (largest-remainder rounding,
+/// so the blocks always add up to the full width). A bucket with measured
+/// bytes always shows at least one block; buckets without any show none.
+/// Shared by scan and sweep so both commands read identically.
+pub fn render_verdict_bars(rows: &[(&str, usize, u64, String)], color: bool) -> String {
     const WIDTH: usize = 24;
-    let s = &report.summary;
-    let rows = [
-        (
-            "safe",
-            s.safe,
-            s.reclaimable_bytes,
-            format_size(s.reclaimable_bytes),
-        ),
-        ("risky", s.risky, s.risky_bytes, format_size(s.risky_bytes)),
-        (
-            "never",
-            s.never,
-            s.never_bytes,
-            format!("{} locked", format_size(s.never_bytes)),
-        ),
-    ];
-
-    let total_bytes: u64 = s.reclaimable_bytes + s.risky_bytes + s.never_bytes;
+    let total_bytes: u64 = rows.iter().map(|(_, _, b, _)| *b).sum();
     let mut blocks = [0usize; 3];
     let mut order: Vec<(u64, usize)> = rows
         .iter()
@@ -373,6 +357,27 @@ fn render_verdict_bar(report: &ScanReport, color: bool) -> String {
         out.push_str(&format!("  {label:<5} {bar} {count:>3} · {size_text}\n"));
     }
     out
+}
+
+/// Scan-shaped verdict rows fed to [`render_verdict_bars`].
+fn render_verdict_bar(report: &ScanReport, color: bool) -> String {
+    let s = &report.summary;
+    let rows = [
+        (
+            "safe",
+            s.safe,
+            s.reclaimable_bytes,
+            format_size(s.reclaimable_bytes),
+        ),
+        ("risky", s.risky, s.risky_bytes, format_size(s.risky_bytes)),
+        (
+            "never",
+            s.never,
+            s.never_bytes,
+            format!("{} locked", format_size(s.never_bytes)),
+        ),
+    ];
+    render_verdict_bars(&rows, color)
 }
 
 /// Warnings go to stderr as a block so table/JSON on stdout stays clean.

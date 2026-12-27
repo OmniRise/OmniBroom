@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use broom_core::{Classifier, Fact, PathContext, RuleDecision, WalkEntry};
+use broom_core::{Classifier, Fact, PathContext, RuleDecision, Verdict, WalkEntry};
 use globset::{Glob, GlobMatcher};
 
 use crate::RulesError;
@@ -115,6 +115,19 @@ impl PackRegistry {
         self.packs
             .iter()
             .flat_map(|p| p.rules.iter().map(|r| r.id.as_str()))
+            .collect()
+    }
+
+    /// One row per rule in (pack, rule) order: pack id, rule id, verdict,
+    /// reason. The data behind the CLI's rule-pack browser.
+    pub fn rule_overview(&self) -> Vec<(&str, &str, Verdict, &str)> {
+        self.packs
+            .iter()
+            .flat_map(|p| {
+                p.rules
+                    .iter()
+                    .map(|r| (p.id.as_str(), r.id.as_str(), r.verdict, r.reason.as_str()))
+            })
             .collect()
     }
 

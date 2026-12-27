@@ -5,6 +5,20 @@ use broom_core::{Engine, Fact, FactsContext, FactsProvider, ProviderOutcome, Ver
 use broom_rules::{PackRegistry, builtin_pack_sources, builtin_registry, parse_pack};
 use tempfile::TempDir;
 
+/// Fixture root: the home state dir, chosen over the system temp dir for
+/// two verified environment traps. (1) The `system.tmp-live` glob is
+/// `/tmp/*`, and globset's `*` crosses separators, so EVERY path under /tmp
+/// matches and turns fixtures never. (2) A repo-local fixture dir inherits
+/// the checkout's .git through the ancestor walk, flipping node_modules to
+/// risky. The home dir is writable on CI, and gitless in practice.
+fn fixture_tempdir() -> TempDir {
+    let base = dirs::home_dir()
+        .expect("home dir must resolve")
+        .join(".local/state/omnibroom-test-fixtures");
+    std::fs::create_dir_all(&base).unwrap();
+    TempDir::new_in(&base).unwrap()
+}
+
 #[test]
 fn builtin_packs_all_compile() {
     let registry = builtin_registry().expect("built-in packs must compile");
@@ -175,7 +189,7 @@ fn verdict_table(report: &broom_core::ScanReport, root: &Path) -> String {
 }
 
 fn scan_fixture(with_facts: bool) -> (TempDir, broom_core::ScanReport) {
-    let dir = TempDir::new().unwrap();
+    let dir = fixture_tempdir();
     build_fixture(dir.path());
     let registry = builtin_registry().unwrap();
     let providers: Vec<Arc<dyn FactsProvider>> = if with_facts {
@@ -240,7 +254,7 @@ fn docker_facts_classify_into_safe_and_risky() {
 
 #[test]
 fn why_explains_each_class_on_fixture() {
-    let dir = TempDir::new().unwrap();
+    let dir = fixture_tempdir();
     build_fixture(dir.path());
     let registry = builtin_registry().unwrap();
     let engine = Engine::new(registry, Vec::new(), WalkConfig::default());

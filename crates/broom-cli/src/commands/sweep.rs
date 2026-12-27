@@ -1,6 +1,5 @@
-//! `omnibroom sweep`: dry run by default, real deletion only with `--yes`.
-
-use std::path::Path;
+//! `omnibroom sweep`: dry run by default; `--yes` stages every safe finding
+//! into the undo trash (never deletes). `omnibroom undo` restores.
 
 use anyhow::Result;
 
@@ -8,6 +7,7 @@ use broom_core::{Finding, FindingOrigin, ScanReport, Verdict};
 
 use crate::args::SweepArgs;
 use crate::output::{self, TableView};
+use crate::staging;
 
 /// What a sweep would do, split by policy.
 #[derive(Debug, Default)]
@@ -46,34 +46,29 @@ pub fn plan(report: &ScanReport) -> SweepPlan {
     plan
 }
 
-#[derive(Debug)]
-pub struct DeletionOutcome {
-    pub path: std::path::PathBuf,
-    pub result: std::io::Result<()>,
-}
-
-/// Execute the plan: delete every deletable finding. Refuses files that
-/// vanished between scan and sweep (reported as a no-op error line).
-pub fn execute(plan: &SweepPlan) -> Vec<DeletionOutcome> {
-    plan.deletable
-        .iter()
-        .map(|finding| {
-            let result = delete_path(&finding.path);
-            DeletionOutcome {
-                path: finding.path.clone(),
-                result,
-            }
-        })
-        .collect()
-}
-
-fn delete_path(path: &Path) -> std::io::Result<()> {
-    let meta = std::fs::symlink_metadata(path)?;
-    if meta.is_dir() && !meta.file_type().is_symlink() {
-        std::fs::remove_dir_all(path)
-    } else {
-        std::fs::remove_file(path)
-    }
+/// Sweep verdict rows for the shared byte-share bars: safe = what this sweep
+/// would stage, risky/never = what the policy holds back.
+pub fn verdict_rows(plan: &SweepPlan) -> Vec<(&'static str, usize, u64, String)> {
+    vec![
+        (
+            "safe",
+            plan.deletable.len(),
+            plan.deletable.iter().filter_map(|f| f.size_bytes).sum(),
+            output::format_size(plan.deletable.iter().filter_map(|f| f.size_bytes).sum()),
+        ),
+        (
+            "risky",
+            plan.risky,
+            plan.risky_bytes,
+            output::format_size(plan.risky_bytes),
+        ),
+        (
+            "never",
+            plan.never,
+            plan.never_bytes,
+            format!("{} locked", output::format_size(plan.never_bytes)),
+        ),
+    ]
 }
 
 pub fn run(args: SweepArgs) -> Result<()> {
@@ -91,13 +86,18 @@ pub fn run(args: SweepArgs) -> Result<()> {
     };
 
     print_plan_header(&plan, &view);
+    print!(
+        "{}",
+        output::render_verdict_bars(&verdict_rows(&plan), view.color)
+    );
+
+    let deletable_bytes: u64 = plan.deletable.iter().filter_map(|f| f.size_bytes).sum();
 
     if !args.yes {
-        let dry_run_bytes: u64 = plan.deletable.iter().filter_map(|f| f.size_bytes).sum();
         println!(
-            "DRY RUN: nothing was deleted. Re-run with --yes to delete the {} safe finding(s) above ({}).",
+            "DRY RUN: nothing was moved. Re-run with --yes to stage the {} safe finding(s) above ({}); an `undo` brings them back for 7 days.",
             plan.deletable.len(),
-            output::format_size(dry_run_bytes),
+            output::format_size(deletable_bytes),
         );
         if !plan.provider_managed.is_empty() {
             println!(
@@ -109,51 +109,39 @@ pub fn run(args: SweepArgs) -> Result<()> {
     }
 
     if plan.deletable.is_empty() {
-        println!("Nothing to delete: no safe filesystem findings.");
+        println!("Nothing to stage: no safe filesystem findings.");
         return Ok(());
     }
 
-    let progress = indicatif::ProgressBar::new(plan.deletable.len() as u64);
-    progress.set_style(
-        indicatif::ProgressStyle::with_template("{spinner} {bar:40.cyan/blue} {pos}/{len} {msg}")
-            .unwrap_or_else(|_| indicatif::ProgressStyle::default_bar()),
-    );
-    let mut deleted = 0u64;
-    let mut failures = 0usize;
-    let mut removed_bytes = 0u64;
-    for outcome in execute(&plan) {
-        match outcome.result {
-            Ok(()) => {
-                deleted += 1;
-                if let Some(finding) = plan.deletable.iter().find(|f| f.path == outcome.path) {
-                    removed_bytes += finding.size_bytes.unwrap_or(0);
-                }
-                progress.set_message(outcome.path.display().to_string());
-            }
-            Err(err) => {
-                failures += 1;
-                eprintln!("failed to delete {}: {err}", outcome.path.display());
-            }
+    // Retention holds without a scheduler: expired sweeps go before a new
+    // one lands.
+    if let Ok((purged, _)) = staging::prune_expired() {
+        if purged > 0 {
+            println!("Purged {purged} expired sweep(s) past the 7-day retention window.");
         }
-        progress.inc(1);
     }
-    progress.finish_and_clear();
+
+    let outcome = staging::stage(&plan.deletable, &report.roots)?;
+
+    for (path, err) in &outcome.failed {
+        eprintln!("failed to stage {}: {err}", path.display());
+    }
 
     println!(
-        "Deleted {} finding(s), reclaimed {}. {} risky ({}) and {} never ({}) finding(s) were not touched.",
-        deleted,
-        output::format_size(removed_bytes),
-        plan.risky,
-        output::format_size(plan.risky_bytes),
-        plan.never,
-        output::format_size(plan.never_bytes),
+        "Staged {} finding(s), {} held back for undo. Nothing is gone: restore with",
+        outcome.staged,
+        output::format_size(outcome.manifest.total_bytes()),
     );
-    if failures > 0 {
-        println!("{failures} deletion(s) failed; see errors above.");
+    println!("  omnibroom undo");
+    if !outcome.failed.is_empty() {
+        println!(
+            "{} finding(s) could not be staged; see errors above.",
+            outcome.failed.len()
+        );
     }
     if !plan.provider_managed.is_empty() {
         println!(
-            "{} provider-managed safe finding(s) (docker, git) were not deleted: v1 sweep does not run provider commands.",
+            "{} provider-managed safe finding(s) (docker, git) were not touched: v1 sweep does not run provider commands.",
             plan.provider_managed.len()
         );
     }

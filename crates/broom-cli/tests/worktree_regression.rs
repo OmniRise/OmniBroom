@@ -22,6 +22,16 @@ use tempfile::TempDir;
 
 use broom_cli::facts::GitWorktreesFacts;
 
+/// Fixture root: the home state dir. Everything under /tmp matches the
+/// `system.tmp-live` glob (globset `*` crosses separators), and repo-local
+/// fixture dirs inherit the checkout's .git. These tests git-init their own
+/// repos, so the location only needs to be writable and gitless.
+fn fixture_tempdir_opt() -> Option<TempDir> {
+    let base = dirs::home_dir()?.join(".local/state/omnibroom-test-fixtures");
+    std::fs::create_dir_all(&base).ok()?;
+    TempDir::new_in(&base).ok()
+}
+
 fn git_available() -> bool {
     Command::new("git")
         .arg("--version")
@@ -57,7 +67,7 @@ fn merged_worktree_fixture() -> Option<WorktreeFixture> {
     if !git_available() {
         return None;
     }
-    let dir = TempDir::new().ok()?;
+    let dir = fixture_tempdir_opt()?;
     let main = dir.path().join("repo");
     let linked = dir.path().join("repo-feature");
     std::fs::create_dir_all(&main).ok()?;

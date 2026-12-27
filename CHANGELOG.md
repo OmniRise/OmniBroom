@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`omnibroom undo`: Rung 2, the staging system that closes the v1 fence.** Sweeps never delete outright any more: `sweep --yes` moves every safe filesystem finding into a manifest-backed trash under the platform state dir (`~/.local/state/omnibroom/trash/` on Linux, `dirs::state_dir` with a local-data fallback elsewhere, `OMNIBROOM_TRASH_DIR` to override). The `manifest.json` is written before anything moves, so a crash mid-sweep still leaves a readable record of what was staged and where it came from. Moves use `rename` first and fall back to copy-then-remove across devices. The 7-day retention holds without a scheduler: pruning runs before staging and before every listing, so expired sweeps disappear the next time the command touches the trash. Restoring skips a path that exists again instead of overwriting it, and a partial restore rewrites the manifest so the remaining items stay undoable until their window closes.
+
+- **`omnibroom interactive`: an arrow-key menu over the same engines.** One screen to scan a path, sweep (dry run first, staging behind an explicit confirm), explain any path, undo a past sweep, or browse the rule packs. The menu is a surface, not a new brain: every action calls the exact code path the equivalent flags call, so menu output and flag output can never drift. Terminal handling is deliberately small - crossterm raw mode plus the alternate screen, plain redraws, a drop guard that restores the terminal on every exit path including Ctrl-C - and no TUI framework, keeping `broom-core` pure and the dependency tree one crate wide.
+
+- **A rule-pack browser for the 16 rules.** `PackRegistry::rule_overview()` exposes one row per rule in (pack, rule) order - pack id, rule id, verdict, reason - so the interactive rule screen shows the same TOML data the engine classifies with, verdict glyphs included.
+
+### Changed
+
+- **`sweep --yes` now stages instead of deleting.** The command's summary says what actually happened ("Staged N finding(s), held back for undo") and points at `omnibroom undo`; the dry-run line offers staging, not deletion. Sweep output also gained the verdict byte-share bars the scan summary already had: one bar rendering function now serves both commands, so the two always read identically.
+
+## [0.1.0] - 2026-11-10
+
+
+### Added
+
 - **Cargo workspace with four crates and a hard purity boundary.** The repository now builds as a single workspace holding `broom-core` (the engine), `broom-rules` (TOML rule packs), `broom-cli` (the `omnibroom` binary), and `broom-ffi` (the UniFFI surface). This split exists because Path B was locked on day one: one engine, four surfaces (CLI today, Tauri GUI, phone apps, and an agent wrapper later) all calling the same core, so the rules and verdicts can never drift between platforms. `broom-gui` is deliberately absent until Rung 7 earns it, and the crate graph enforces the load-bearing discipline from the vision doc: `broom-core` depends on jwalk, rayon, thiserror, and serde only, so no tokio, no subprocess spawning, and no TUI dependency can enter the engine by accident.
 
 - **Parallel filesystem walker built on jwalk with rayon under it.** The engine walks every root in parallel, resolves file sizes during the walk, and sums matched directory subtrees lazily and in parallel afterward, so a scan over a tree that matches nothing pays only for the walk itself. Hidden entries are walked explicitly (`skip_hidden(false)`) because the caches this tool exists to judge are dot-directories like `.npm` and `.cache`, and jwalk skips them by default. Walk failures are capped warnings rather than hard errors: a full disk with permission corners is exactly the machine OmniBroom is for, so one unreadable directory can never abort a scan. Symlinks are not followed by default, because symlink loops hang walkers and a swept symlink target is always a surprise.

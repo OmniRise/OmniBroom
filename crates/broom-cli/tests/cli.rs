@@ -12,9 +12,23 @@ use broom_core::{
 use broom_rules::builtin_registry;
 use tempfile::TempDir;
 
-use broom_cli::commands::sweep::{execute, plan};
+use broom_cli::commands::sweep::plan;
 use broom_cli::output;
 use broom_cli::output::{GroupKey, SortKey, TableView};
+
+/// Fixture root: the home state dir, chosen over the system temp dir for
+/// two verified environment traps. (1) The `system.tmp-live` glob is
+/// `/tmp/*`, and globset's `*` crosses separators, so EVERY path under /tmp
+/// matches and turns fixtures never. (2) A repo-local fixture dir inherits
+/// the checkout's .git through the ancestor walk, flipping node_modules to
+/// risky. The home dir is writable on CI, and gitless in practice.
+fn fixture_tempdir() -> TempDir {
+    let base = dirs::home_dir()
+        .expect("home dir must resolve")
+        .join(".local/state/omnibroom-test-fixtures");
+    std::fs::create_dir_all(&base).unwrap();
+    TempDir::new_in(&base).unwrap()
+}
 
 fn finding(path: &str, verdict: Verdict, origin: FindingOrigin, size: Option<u64>) -> Finding {
     Finding {
@@ -84,8 +98,8 @@ fn dry_run_plan_splits_by_policy() {
 }
 
 #[test]
-fn execution_deletes_only_deletable_paths() {
-    let dir = TempDir::new().unwrap();
+fn staging_moves_only_deletable_paths() {
+    let dir = fixture_tempdir();
     let victim = dir.path().join("node_modules");
     std::fs::create_dir_all(&victim).unwrap();
     std::fs::write(victim.join("a.js"), vec![0u8; 64]).unwrap();
@@ -109,15 +123,31 @@ fn execution_deletes_only_deletable_paths() {
     let plan = plan(&report);
     assert_eq!(plan.deletable.len(), 1, "never findings are not deletable");
 
-    let outcomes = execute(&plan);
-    assert_eq!(outcomes.len(), 1);
-    assert!(outcomes[0].result.is_ok());
-    assert!(!victim.exists(), "safe directory was deleted");
+    // Stage into an isolated trash dir: integration tests are process-scoped
+    // under cargo-nextest, so the env override races with nothing.
+    let trash = fixture_tempdir();
+    unsafe {
+        std::env::set_var("OMNIBROOM_TRASH_DIR", trash.path());
+    }
+    let roots = vec![dir.path().to_path_buf()];
+    let outcome = broom_cli::staging::stage(&plan.deletable, &roots).unwrap();
+    assert_eq!(outcome.staged, 1);
+    assert!(!victim.exists(), "safe directory was moved to staging");
     assert!(survivor_wal.exists(), "never file untouched");
+
+    // The manifest records the original path, and restore puts it back.
+    assert_eq!(outcome.manifest.entries.len(), 1);
+    assert_eq!(outcome.manifest.entries[0].original, victim);
+    let sweep_dir = trash.path().join(&outcome.manifest.id);
+    let restored = broom_cli::staging::restore(&outcome.manifest, &sweep_dir, &[]);
+    assert_eq!(restored.len(), 1);
+    assert!(restored[0].result.is_ok(), "{:?}", restored[0].result);
+    assert!(victim.exists(), "restore brings the finding back");
+    assert!(!sweep_dir.exists(), "fully restored sweep dir is removed");
 }
 
 #[test]
-fn sweeping_with_no_safe_findings_deletes_nothing() {
+fn sweeping_with_no_safe_findings_stages_nothing() {
     let report = report_with(vec![
         finding(
             "/fixture/a",
@@ -133,8 +163,13 @@ fn sweeping_with_no_safe_findings_deletes_nothing() {
         ),
     ]);
     let plan = plan(&report);
-    let outcomes = execute(&plan);
-    assert!(outcomes.is_empty());
+    let trash = fixture_tempdir();
+    unsafe {
+        std::env::set_var("OMNIBROOM_TRASH_DIR", trash.path());
+    }
+    let outcome = broom_cli::staging::stage(&plan.deletable, &[]).unwrap();
+    assert_eq!(outcome.staged, 0);
+    assert!(outcome.manifest.entries.is_empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -201,7 +236,7 @@ fn why_snapshot() {
         Vec::new(),
         WalkConfig::default(),
     );
-    let dir = TempDir::new().unwrap();
+    let dir = fixture_tempdir();
     let nm = dir.path().join("node_modules");
     std::fs::create_dir_all(&nm).unwrap();
     let report = engine.why(&nm);
@@ -218,7 +253,7 @@ fn why_unclassified_snapshot() {
         Vec::new(),
         WalkConfig::default(),
     );
-    let dir = TempDir::new().unwrap();
+    let dir = fixture_tempdir();
     let file = dir.path().join("readme.txt");
     std::fs::write(&file, b"hi").unwrap();
     let report = engine.why(&file);
@@ -317,7 +352,7 @@ fn summary_bar_shares_bytes_across_verdicts() {
 
 #[test]
 fn cli_engine_scan_counts_safe_findings() {
-    let dir = TempDir::new().unwrap();
+    let dir = fixture_tempdir();
     let nm = dir.path().join("orphan_nm");
     std::fs::create_dir_all(nm.join("node_modules")).unwrap();
     std::fs::write(nm.join("node_modules/x.js"), vec![0u8; 10]).unwrap();

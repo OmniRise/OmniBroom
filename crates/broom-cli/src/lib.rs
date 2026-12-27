@@ -7,6 +7,8 @@ pub mod args;
 pub mod commands;
 pub mod facts;
 pub mod output;
+pub mod picker;
+pub mod staging;
 
 use anyhow::Result;
 use clap::Parser;
@@ -18,5 +20,7 @@ pub fn run() -> Result<()> {
         args::Command::Scan(scan) => commands::scan::run(scan),
         args::Command::Sweep(sweep) => commands::sweep::run(sweep),
         args::Command::Why { path } => commands::why::run(path),
+        args::Command::Undo => commands::undo::run(),
+        args::Command::Interactive => commands::interactive::run(),
     }
 }

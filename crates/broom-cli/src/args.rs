@@ -19,13 +19,17 @@ pub struct Cli {
 pub enum Command {
     /// Classify findings under paths: size, category, verdict, reason.
     Scan(ScanArgs),
-    /// Delete safe findings. Dry run by default; real deletion needs --yes.
+    /// Stage safe findings for undo. Dry run by default; staging needs --yes.
     Sweep(SweepArgs),
     /// Explain the verdict for one path: which rules claim it, and why.
     Why {
         /// The path to explain.
         path: PathBuf,
     },
+    /// List past sweeps (staged by `sweep --yes`) and restore one.
+    Undo,
+    /// Arrow-key menu over scan, sweep, why, and undo. Same engines, one screen.
+    Interactive,
 }
 
 #[derive(Debug, Args, Clone)]

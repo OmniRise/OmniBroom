@@ -1,7 +1,9 @@
-//! Command implementations: scan, sweep, why. Shared plumbing (roots, engine construction, progress) lives here.
+//! Command implementations: scan, sweep, why, undo, and the interactive menu. Shared plumbing (roots, engine construction, progress) lives here.
 
+pub mod interactive;
 pub mod scan;
 pub mod sweep;
+pub mod undo;
 pub mod why;
 
 use std::path::PathBuf;

@@ -2,7 +2,7 @@
 
 OmniBroom classifies disk findings as `safe`, `risky`, or `never`, and gives the reason for every verdict. ncdu tells you what is big. OmniBroom tells you what happens if you delete it.
 
-v0.1.0, Rung 1 of 9. Runs on Linux today. The engine is built to run anywhere.
+v0.2.0, Rungs 1-2 of 9. Runs on Linux today. The engine is built to run anywhere.
 
 ## The idea
 
@@ -16,7 +16,7 @@ Three verdicts:
 
 Every finding carries the rule that fired plus a sentence explaining itself. A rule that cannot explain itself does not exist here: the pack loader rejects it at startup.
 
-Deletion is opt-in twice. `sweep` is a dry run by default, and real deletion needs `--yes`.
+Nothing is ever gone right away. `sweep` is a dry run by default, `--yes` stages findings into a manifest-backed trash, and `undo` restores them for 7 days.
 
 ## See it work
 
@@ -70,15 +70,40 @@ verdict: never
 
 `why` costs an ancestor check, not a scan. It shows every rule that claims the path, not just the winner.
 
-### Sweep without fear
+### Sweep without fear, undo without limits
 
 ```console
-$ omnibroom sweep ~/projects/omnirise/oss/omnibroom/app
+$ omnibroom sweep ~/tmp/ob-readme
 No safe findings under the given paths.
-DRY RUN: nothing was deleted. Re-run with --yes to delete the 0 safe finding(s) above (0 B).
+
+  safe  ░░░░░░░░░░░░░░░░░░░░░░░░   1 · 4.0 KiB
+  risky ░░░░░░░░░░░░░░░░░░░░░░░░   5 · 0 B
+  never ████████████████████████   1 · 56.0 MiB locked
+DRY RUN: nothing was moved. Re-run with --yes to stage the 1 safe finding(s) above (4.0 KiB); an `undo` brings them back for 7 days.
 ```
 
-`--yes` is the only way anything gets deleted. Without it the command is a rehearsal.
+`--yes` does not delete. It stages: every safe finding moves into `~/.local/state/omnibroom/trash/` with a manifest of its original path, and the summary says so:
+
+```console
+$ omnibroom sweep ~/tmp/ob-readme --yes
+Staged 1 finding(s), 4.0 KiB held back for undo. Nothing is gone: restore with
+  omnibroom undo
+```
+
+### Undo a sweep
+
+```console
+$ omnibroom undo
+Staged sweeps (newest first):
+  2026-12-27 17:19:32 UTC    1 item(s)    4.0 KiB  from ~/tmp/ob-readme
+Run `omnibroom undo` in a terminal to pick one and restore it.
+```
+
+In a terminal the same command is an arrow-key picker: Enter restores every item to its original path, a path that exists again is skipped rather than overwritten, and sweeps older than 7 days are pruned.
+
+### Browse it all in one screen
+
+`omnibroom interactive` is an arrow-key menu over the same engines: scan a path, sweep with the dry-run-first confirm, explain any path, undo a past sweep, or browse the 16 rule packs. No flags to remember.
 
 ### Machine-readable output
 
@@ -134,7 +159,7 @@ One pure core, thin surfaces around it, rules as data.
 ```mermaid
 graph LR
     subgraph surfaces["Thin surfaces"]
-        cli["broom-cli<br/>scan / sweep / why"]
+        cli["broom-cli<br/>scan / sweep / why / undo / interactive"]
         ffi["broom-ffi<br/>UniFFI boundary, stub today"]
     end
     subgraph engine["Pure engine, no subprocess, no tokio"]
@@ -176,12 +201,13 @@ Three properties worth pointing at:
 |---|---|---|
 | jwalk | directory traversal | Parallel walk out of the box, sorted entries for stable output |
 | rayon | data parallelism | Same mental model as jwalk: classify entries across all cores with one `.par_iter()` |
-| clap | CLI parsing | Derive-based subcommands, `scan` / `sweep` / `why` come straight from an enum |
+| clap | CLI parsing | Derive-based subcommands, `scan` / `sweep` / `why` / `undo` / `interactive` come straight from an enum |
 | serde + toml + serde_json | serialization | Rule packs deserialize from TOML, reports serialize to JSON, one derive covers both |
 | globset | pattern matching | Precompiled glob sets, which is what makes per-entry classification cheap |
 | comfy-table | terminal tables | The rounded verdict tables, with cell width control for long reasons |
 | thiserror + anyhow | errors | Typed errors in the core libraries, ergonomic errors at the CLI edge |
-| dirs | platform paths | Knows where state belongs on Linux, macOS, Windows; ready for the undo system |
+| dirs | platform paths | Knows where state belongs on Linux, macOS, Windows; backs the undo trash |
+| crossterm | terminal control | Raw mode and the alternate screen for `undo` and `interactive`, no TUI framework |
 | tempfile + insta | testing | Fixture directories and snapshot tests: output changes are reviewed as diffs |
 
 ## Decisions worth defending
@@ -192,13 +218,13 @@ Three properties worth pointing at:
 
 **Most severe verdict wins.** If any rule says `never`, the path is `never`. When rules disagree, the tool collapses toward caution.
 
-**Dry run is the default.** Deletion needs an explicit `--yes`. The tool's whole pitch is consequences, so the destructive path is the guarded one.
+**Dry run is the default, and nothing deletes.** Staging needs an explicit `--yes`, and even then findings move to the undo trash instead of vanishing. The tool's whole pitch is consequences, so the destructive path is the guarded one.
 
 ## Where it goes
 
 ```mermaid
 graph LR
-    r1["1. CLI core<br/>shipped, v0.1.0"] --> r2["2. undo system"]
+    r1["1. CLI core<br/>shipped, v0.1.0"] --> r2["2. undo system<br/>shipped, v0.2.0"]
     r2 --> r3["3. scheduled reports"]
     r3 --> r4["4. fleet"]
     r4 --> r5["5. agent-native"]
@@ -208,7 +234,7 @@ graph LR
     r8 --> r9["9. flight systems"]
 ```
 
-One release, one rung. Undo is next and closes the v1 fence: sweeps stage into the platform state directory for 7 days before the backup ages out.
+One release, one rung. The undo system shipped in v0.2.0 and closed the v1 fence: sweeps stage into the platform state directory for 7 days, restorable with `omnibroom undo`. Scheduled reports are next.
 
 ## Build and install
 
@@ -217,7 +243,7 @@ You need a Rust toolchain (1.85 or newer) via [rustup](https://rustup.rs).
 ```console
 $ cargo install --path crates/broom-cli
 $ omnibroom --version
-omnibroom 0.1.0
+omnibroom 0.2.0
 ```
 
 Platform notes:
