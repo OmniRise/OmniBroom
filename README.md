@@ -103,7 +103,7 @@ In a terminal the same command is an arrow-key picker: Enter restores every item
 
 ### Browse it all in one screen
 
-`omnibroom interactive` is an arrow-key menu over the same engines: scan a path, sweep with the dry-run-first confirm, explain any path, undo a past sweep, or browse the 16 rule packs. No flags to remember.
+Running `omnibroom` with no subcommand opens the interactive menu: an arrow-key screen over the same engines (scan a path, sweep with the dry-run-first confirm, explain any path, undo a past sweep, or browse the 16 rule packs). No flags to remember; `omnibroom help` prints the full reference.
 
 ### Machine-readable output
 

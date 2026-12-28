@@ -11,8 +11,10 @@ use crate::output::{GroupKey, SortKey};
     about = "OmniBroom: know what is safe to delete, what is risky, and what to never touch."
 )]
 pub struct Cli {
+    /// Optional so that a bare `omnibroom` opens the interactive menu;
+    /// `omnibroom help` and `-h` still print the full reference.
     #[command(subcommand)]
-    pub command: Command,
+    pub command: Option<Command>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -28,7 +30,7 @@ pub enum Command {
     },
     /// List past sweeps (staged by `sweep --yes`) and restore one.
     Undo,
-    /// Arrow-key menu over scan, sweep, why, and undo. Same engines, one screen.
+    /// Arrow-key menu over scan, sweep, why, and undo (default with no subcommand).
     Interactive,
 }
 
