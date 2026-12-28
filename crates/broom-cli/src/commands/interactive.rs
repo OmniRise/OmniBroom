@@ -56,34 +56,55 @@ fn to_menu_screen() -> Result<()> {
     Ok(())
 }
 
-/// One blocking key read (raw mode active). Ctrl-C quits.
-fn read_key() -> Result<KeyCode> {
+pub fn run() -> Result<()> {
+    let _guard = TerminalGuard::new()?;
+    let mut sel = 0usize;
     loop {
+        draw_menu(sel)?;
         match event::read()? {
             Event::Key(key) if key.kind == KeyEventKind::Press => {
                 if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
                     anyhow::bail!("interrupted");
                 }
-                return Ok(key.code);
+                match key.code {
+                    KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
+                    KeyCode::Down | KeyCode::Char('j') => sel = (sel + 1).min(MENU.len() - 1),
+                    KeyCode::Up | KeyCode::Char('k') => sel = sel.saturating_sub(1),
+                    KeyCode::Enter => {
+                        to_normal_screen();
+                        let result = run_action(sel);
+                        if let Err(err) = result {
+                            println!("\x1b[2merror: {err}\x1b[0m");
+                            pause()?;
+                        }
+                        to_menu_screen()?;
+                    }
+                    _ => {}
+                }
             }
+            // Resize falls through: the loop redraws from the top.
+            Event::Resize(_, _) => {}
             _ => {}
         }
     }
 }
 
-/// Menu redraw inside the alternate screen.
+/// Menu redraw inside the alternate screen. Raw mode disables the
+/// terminal's `\n` -> `\r\n` translation, so every newline must be a
+/// explicit `\r\n`: a bare `\n` keeps the cursor column and staircases
+/// every line after the first.
 fn draw_menu(sel: usize) -> Result<()> {
     let mut out = String::new();
     out.push_str("\x1b[H\x1b[2J");
-    out.push_str("\x1b[1mOmniBroom\x1b[0m \x1b[2m- know what is safe to delete.\x1b[0m\n\n");
+    out.push_str("\x1b[1mOmniBroom\x1b[0m \x1b[2m- know what is safe to delete.\x1b[0m\r\n\r\n");
     for (i, item) in MENU.iter().enumerate() {
         if i == sel {
-            out.push_str(&format!("\x1b[7m > {item}\x1b[0m\n"));
+            out.push_str(&format!("\x1b[7m > {item}\x1b[0m\r\n"));
         } else {
-            out.push_str(&format!("   {item}\n"));
+            out.push_str(&format!("   {item}\r\n"));
         }
     }
-    out.push_str("\n\x1b[2m↑/↓ move · Enter select · q quit\x1b[0m\n");
+    out.push_str("\r\n\x1b[2m↑/↓ move · Enter select · q quit\x1b[0m");
     print!("{out}");
     use std::io::Write;
     std::io::stdout().flush()?;
@@ -115,29 +136,6 @@ fn prompt_path(what: &str) -> Result<PathBuf> {
     } else {
         PathBuf::from(trimmed)
     })
-}
-
-pub fn run() -> Result<()> {
-    let _guard = TerminalGuard::new()?;
-    let mut sel = 0usize;
-    loop {
-        draw_menu(sel)?;
-        match read_key()? {
-            KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
-            KeyCode::Down | KeyCode::Char('j') => sel = (sel + 1).min(MENU.len() - 1),
-            KeyCode::Up | KeyCode::Char('k') => sel = sel.saturating_sub(1),
-            KeyCode::Enter => {
-                to_normal_screen();
-                let result = run_action(sel);
-                if let Err(err) = result {
-                    println!("\x1b[2merror: {err}\x1b[0m");
-                    pause()?;
-                }
-                to_menu_screen()?;
-            }
-            _ => {}
-        }
-    }
 }
 
 fn run_action(sel: usize) -> Result<()> {

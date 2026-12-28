@@ -61,12 +61,18 @@ fn pick_loop(items: &[String], header: &str, hint: &str) -> Result<Option<usize>
                 }
                 _ => {}
             },
+            // Resize falls through: the loop redraws from the top.
+            crossterm::event::Event::Resize(_, _) => {
+                draw(&mut stdout, items, header, hint, sel)?;
+            }
             _ => {}
         }
     }
 }
 
 /// Repaint the list: cursor to column 0, erase everything below, print.
+/// Raw mode has no `\n` -> `\r\n` translation, so newlines are explicit
+/// `\r\n`; a bare `\n` would keep the column and staircase the rows.
 fn draw(
     stdout: &mut impl Write,
     items: &[String],
@@ -75,15 +81,15 @@ fn draw(
     sel: usize,
 ) -> Result<()> {
     write!(stdout, "\r\x1b[J")?;
-    writeln!(stdout, "{header}")?;
+    write!(stdout, "{header}\r\n")?;
     for (i, item) in items.iter().enumerate() {
         if i == sel {
-            writeln!(stdout, "\x1b[7m > {item}\x1b[0m")?;
+            write!(stdout, "\x1b[7m > {item}\x1b[0m\r\n")?;
         } else {
-            writeln!(stdout, "   {item}")?;
+            write!(stdout, "   {item}\r\n")?;
         }
     }
-    writeln!(stdout, "\x1b[2m{hint}\x1b[0m")?;
+    write!(stdout, "\x1b[2m{hint}\x1b[0m")?;
     stdout.flush()?;
     Ok(())
 }
